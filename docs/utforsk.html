@@ -156,7 +156,7 @@
     .view { display: none; }
     .view.shown { display: block; }
     .chart { width: 100%; }
-    #chart-time { height: 680px; }
+    #chart-time { height: 840px; }
     #chart-season, #chart-scatter { height: 380px; }
     .sub-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 10px; }
     .years { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
@@ -195,7 +195,7 @@
     @media (max-width: 480px) {
       .hdr-nav { gap: 4px; }
       .hdr-link { padding: 5px 7px; font-size: .72rem; }
-      #chart-time { height: 760px; }
+      #chart-time { height: 940px; }
     }
 
     /* Brede skjermer: alle visningene samtidig */
@@ -206,7 +206,7 @@
       .views > .card { margin-bottom: 0; }
       .view { display: block; }
       #view-time { grid-column: 1 / -1; }
-      #chart-time { height: 720px; }
+      #chart-time { height: 880px; }
       #chart-season, #chart-scatter { height: 420px; }
     }
   </style>
@@ -346,12 +346,17 @@
       ukesnitt av day-ahead-priser og utvekslingsflyt er ukesnitt av fysisk flyt over grensene, begge fra ENTSO-E (fra 2015).
       «Norge» viser fylling for hele landet, et enkelt snitt av prisene i NO1–NO5 og samlet utveksling med utlandet.
       Netto eksport er positiv når det går mer kraft ut av Norge enn inn. Tysk pris er DE-LU (DE-AT-LU før oktober 2018).</div>
+    <div class="note"><strong>Hydrologi</strong> er arealsnitt over landarealet i hvert strømområde fra NVEs seNorge-modell
+      (1 km-rutenett, her hver andre celle, fra 1957). Snømengde er vannekvivalent siste dag i uka. Avrenning, nedbør og
+      regn og snøsmelting er summer per uke. Normal er snittet for samme uke i 1991–2020. «Norge» er arealvektet snitt av
+      NO1–NO5. Merk at hele arealet teller likt, også der det ikke er regulert vannkraft.</div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
 <footer>
   Data: <a href="https://www.nve.no/energi/analyser-og-statistikk/magasinstatistikk/" target="_blank" rel="noopener">NVE Magasinstatistikk</a>
   &nbsp;·&nbsp; Priser og flyt: <a href="https://transparency.entsoe.eu/" target="_blank" rel="noopener">ENTSO-E</a>
+  &nbsp;·&nbsp; Hydrologi: <a href="https://www.senorge.no/" target="_blank" rel="noopener">NVE seNorge</a>
 </footer>
 
 <script src="felles.js"></script>
@@ -405,15 +410,27 @@ function metrics() {
     diffDE:  { label: `${short} minus Tyskland`,    unit: '€/MWh', d: 1 },
     diffSE2: { label: `${short} minus SE2`,         unit: '€/MWh', d: 1 },
     netto:   { label: 'Netto eksport',              unit: 'MW',    d: 0 },
+    sno:            { label: 'Snømengde',                unit: 'mm',     d: 0 },
+    snoAvvik:       { label: 'Snø vs. normal',           unit: 'mm',     d: 0 },
+    avrenning:      { label: 'Avrenning',                unit: 'mm/uke', d: 1 },
+    avrenningAvvik: { label: 'Avrenning vs. normal',     unit: 'mm/uke', d: 1 },
+    nedbor:         { label: 'Nedbør',                   unit: 'mm/uke', d: 1 },
+    vanntilforsel:  { label: 'Regn og snøsmelting',      unit: 'mm/uke', d: 1 },
+    temperatur:     { label: 'Temperatur',               unit: '°C',     d: 1 },
+    markvann:       { label: 'Vannmetning i jord',       unit: '%',      d: 0 },
     uke:     { label: 'Uke i året',                 unit: '',      d: 0 },
     normal:  { label: 'Normalår',                   unit: '%',     d: 1, hidden: true },
+    snoNormal: { label: 'Snø normal',               unit: 'mm',    d: 0, hidden: true },
   };
 }
-const SEASON_METRICS = ['pct', 'avvik', 'pris', 'prisDE', 'prisSE2', 'diffDE', 'diffSE2', 'netto'];
-const NUMERIC = ['pct', 'avvik', 'twh', 'endring', 'pris', 'prisDE', 'prisSE2', 'diffDE', 'diffSE2', 'netto', 'normal'];
+const HYDRO_KEYS = ['sno', 'snoAvvik', 'avrenning', 'avrenningAvvik', 'nedbor', 'vanntilforsel', 'temperatur', 'markvann'];
+const SEASON_METRICS = ['pct', 'avvik', 'pris', 'prisDE', 'prisSE2', 'diffDE', 'diffSE2', 'netto',
+                        'sno', 'snoAvvik', 'avrenning', 'nedbor', 'vanntilforsel', 'temperatur', 'markvann'];
+const NUMERIC = ['pct', 'avvik', 'twh', 'endring', 'pris', 'prisDE', 'prisSE2', 'diffDE', 'diffSE2', 'netto', 'normal',
+                 ...HYDRO_KEYS, 'snoNormal'];
 
 // ── Tilstand (speiles i URL-en) ──────────────────────────────
-let allData = [], priceData = null, flowData = null;
+let allData = [], priceData = null, flowData = null, hydroData = null;
 let activeKey = 'LAND';
 const state = {
   fra: null, til: null, res: 'uke', view: 'time',
@@ -430,11 +447,14 @@ const charts = {};
 function buildWeekRows() {
   const table = buildWeekTable(allData, priceData, activeKey);
   const flows = flowByWeek(flowData, activeKey);
+  const hydro = hydroByWeek(hydroData, activeKey);
   return table.map(r => {
     const k = `${r.iso_aar}-${r.iso_uke}`;
     const f = flows?.get(k);
+    const h = hydro.get(k);
     return {
       ...r,
+      ...Object.fromEntries(['snoNormal', ...HYDRO_KEYS].map(v => [v, h?.[v] ?? null])),
       t: Date.parse(r.dato),
       normal: r.pct != null && r.avvik != null ? r.pct - r.avvik : null,
       diffDE:  r.pris != null && r.prisDE != null ? r.pris - r.prisDE : null,
@@ -574,6 +594,8 @@ function presets() {
       sx: 'diffDE', sy: 'netto', sf: 'aar', sm: 'netto', aar: [2020, 2022, CURRENT_YEAR] },
     { label: 'Vinter mot sommer', omr: 'LAND', fra: '2015-01-01', til,
       sx: 'avvik', sy: 'pris', sf: 'sesong', sm: 'pris', aar: [CURRENT_YEAR - 1, CURRENT_YEAR] },
+    { label: 'Snø og pris', omr: 'NO5', fra: '2015-01-01', til,
+      sx: 'snoAvvik', sy: 'pris', sf: 'aar', sm: 'sno', aar: [2018, 2020, CURRENT_YEAR - 1, CURRENT_YEAR] },
   ];
 }
 
@@ -649,17 +671,28 @@ function renderSummary() {
   if (netto != null) parts.push(`${activeKey === 'LAND' ? 'Norge' : activeKey} hadde netto ${netto >= 0 ? 'eksport' : 'import'} til utlandet på
     <strong>${fmt(Math.abs(nettoTWh), 1)} TWh</strong> i perioden.`);
   else if (activeKey !== 'LAND') parts.push(`${activeKey} har ingen direkte utenlandsforbindelser.`);
+  const hyd = sel.filter(r => r.avrenning != null && r.avrenningAvvik != null);
+  if (hyd.length) {
+    const tot = hyd.reduce((s, r) => s + r.avrenning, 0);
+    const nrm = hyd.reduce((s, r) => s + r.avrenning - r.avrenningAvvik, 0);
+    if (nrm > 0) parts.push(`Avrenningen var <strong>${fmt(tot / nrm * 100, 0)} %</strong> av normalen (${HYDRO_NORMAL.join('–')}).`);
+  }
+  const lastSnow = [...sel].reverse().find(r => r.sno != null && r.snoNormal != null);
+  if (lastSnow && lastSnow.snoNormal >= 10) {
+    parts.push(`Snømengden i ${lastSnow.label.toLowerCase()} var <strong>${fmt(lastSnow.sno / lastSnow.snoNormal * 100, 0)} %</strong> av normalen.`);
+  }
   el.innerHTML = parts.join(' ');
 }
 
 // ── Tidslinje ────────────────────────────────────────────────
-// Fire paneler under hverandre. På smal skjerm ligger forklaringen på egne linjer under tittelen.
+// Fem paneler under hverandre. På smal skjerm ligger forklaringen på egne linjer under tittelen.
+const PANELS = 5;
 function panelLayout(narrow) {
   const el = document.getElementById('chart-time');
-  const h = el.clientHeight || 640;
+  const h = el.clientHeight || 820;
   const hdr = narrow ? 64 : 34, gap = 10, bottom = 70;
-  const ph = Math.floor((h - bottom - hdr * 4 - gap * 3) / 4);
-  return Array.from({ length: 4 }, (_, i) => ({ top: hdr + i * (ph + gap + hdr), height: ph, hdr }));
+  const ph = Math.floor((h - bottom - hdr * PANELS - gap * (PANELS - 1)) / PANELS);
+  return Array.from({ length: PANELS }, (_, i) => ({ top: hdr + i * (ph + gap + hdr), height: ph, hdr }));
 }
 
 function eventLines(withLabel) {
@@ -707,6 +740,8 @@ function drawTimeline() {
       itemStyle: { color: COUNTRY_COLOR[c] ?? '#9ca3af' }, barCategoryGap: '10%', emphasis: { disabled: true },
       large: true, metricKey: 'netto', ...(i === 0 ? { markLine: eventLines(false) } : {}),
     })),
+    line('Snømengde', 'sno', C.se, 4, { markLine: eventLines(false), lineStyle: { width: 2, color: C.se } }),
+    line('Snø normal', 'snoNormal', C.normal, 4, { lineStyle: { width: 1.2, color: C.normal, type: 'dashed' } }),
   ];
 
   const keyOf = Object.fromEntries(series.map(s => [s.name, s.metricKey]));
@@ -716,12 +751,14 @@ function drawTimeline() {
     'Pris (€/MWh)',
     `Prisforskjell: ${activeKey === 'LAND' ? 'Norge' : activeKey} minus utland (€/MWh)`,
     'Netto eksport (MW, + = eksport)',
+    'Snømengde (mm vannekvivalent, arealsnitt)',
   ];
   const legends = [
     ['Fyllingsgrad', 'Normalår'],
     [m.pris.label, 'Tysk pris', 'Svensk pris (SE2)'],
     ['mot Tyskland', 'mot SE2'],
     countries,
+    ['Snømengde', 'Snø normal'],
   ];
   const zoomStart = Date.parse(state.fra), zoomEnd = Date.parse(state.til);
 
@@ -738,13 +775,13 @@ function drawTimeline() {
     grid: L.map(l => ({ top: l.top, height: l.height, left: 48, right: 12 })),
     xAxis: L.map((_, i) => ({
       type: 'time', gridIndex: i,
-      axisLabel: { show: i === 3, color: C.axis, fontSize: 10, hideOverlap: true },
+      axisLabel: { show: i === PANELS - 1, color: C.axis, fontSize: 10, hideOverlap: true },
       axisTick: { show: false }, axisLine: { lineStyle: { color: '#e5e7eb' } }, splitLine: { show: false },
     })),
     yAxis: L.map((_, i) => ({
       type: 'value', gridIndex: i, scale: i !== 0, splitNumber: 3,
       min: i === 0 ? 0 : undefined, max: i === 0 ? 100 : undefined, interval: i === 0 ? 25 : undefined,
-      axisLabel: { color: C.axis, fontSize: 10, formatter: v => i === 3 ? fmt(v, 0) : v },
+      axisLabel: { color: C.axis, fontSize: 10, formatter: v => i >= 3 ? fmt(v, 0) : v },
       splitLine: { lineStyle: { color: C.grid } },
     })),
     axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: '#9ca3af' } },
@@ -768,14 +805,14 @@ function drawTimeline() {
     },
     dataZoom: [
       {
-        type: 'slider', xAxisIndex: [0, 1, 2, 3], bottom: 10, height: 26,
+        type: 'slider', xAxisIndex: L.map((_, i) => i), bottom: 10, height: 26,
         startValue: zoomStart, endValue: zoomEnd,
         labelFormatter: v => dateLabel(new Date(v).toISOString().slice(0, 10)),
         textStyle: { fontSize: 10, color: C.text }, brushSelect: false,
         borderColor: '#e5e7eb', fillerColor: 'rgba(0,114,176,0.12)',
         dataBackground: { lineStyle: { color: '#c7d2e0' }, areaStyle: { color: '#eef2f7' } },
       },
-      { type: 'inside', xAxisIndex: [0, 1, 2, 3], startValue: zoomStart, endValue: zoomEnd,
+      { type: 'inside', xAxisIndex: L.map((_, i) => i), startValue: zoomStart, endValue: zoomEnd,
         zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false, moveOnMouseMove: !narrow, preventDefaultMouseMove: false },
     ],
     graphic: hasFlow ? [] : [{
@@ -836,7 +873,8 @@ function drawSeason() {
       axisLabel: { color: C.axis, fontSize: 10, interval: 0, formatter: w => MONTH_LABEL[w] ?? '' },
       axisTick: { show: false }, axisLine: { lineStyle: { color: '#e5e7eb' } },
     },
-    yAxis: { type: 'value', scale: key !== 'pct', min: key === 'pct' ? 0 : undefined, max: key === 'pct' ? 100 : undefined,
+    yAxis: { type: 'value', scale: !['pct', 'sno'].includes(key), min: ['pct', 'sno'].includes(key) ? 0 : undefined,
+             max: key === 'pct' ? 100 : undefined,
              name: m.unit, nameTextStyle: { color: C.text, fontSize: 10, align: 'right' },
              axisLabel: { color: C.axis, fontSize: 10 }, splitLine: { lineStyle: { color: C.grid } } },
     tooltip: {
@@ -962,7 +1000,7 @@ function setView(v) {
 // ── Eksport ──────────────────────────────────────────────────
 function downloadCsv() {
   const m = metrics();
-  const keys = ['pct', 'avvik', 'twh', 'endring', 'pris', 'prisDE', 'prisSE2', 'diffDE', 'diffSE2', 'netto'];
+  const keys = ['pct', 'avvik', 'twh', 'endring', 'pris', 'prisDE', 'prisSE2', 'diffDE', 'diffSE2', 'netto', ...HYDRO_KEYS];
   const head = ['Periode', 'Dato', ...keys.map(k => `${m[k].label}${m[k].unit ? ` (${m[k].unit})` : ''}`)];
   const cell = v => v == null ? '' : typeof v === 'number' ? String(+v.toFixed(3)).replace('.', ',') : (/[;"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const lines = [head, ...rows.filter(inWindow).map(r => [r.label, r.dato, ...keys.map(k => r[k])])].map(r => r.map(cell).join(';'));
@@ -1080,10 +1118,11 @@ function bind() {
 async function init() {
   const pricesPromise = fetchPrices();
   const flowsPromise = fetchFlows();
+  const hydroPromise = fetchHydro();
   try {
     if (!window.echarts) throw new Error('Kunne ikke laste grafbiblioteket (ECharts).');
     allData = await loadReservoirData();
-    [priceData, flowData] = await Promise.all([pricesPromise, flowsPromise]);
+    [priceData, flowData, hydroData] = await Promise.all([pricesPromise, flowsPromise, hydroPromise]);
     const latest = getRows(allData, 'LAND').at(-1);
     document.getElementById('hdr-sub').textContent = latest ? `Siste: ${weekLabel(latest)}` : '';
 
