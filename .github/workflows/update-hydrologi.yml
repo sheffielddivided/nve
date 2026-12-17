@@ -1,0 +1,44 @@
+name: Oppdater hydrologi
+
+on:
+  schedule:
+    # NVE beregner seNorge-dataene for forrige døgn utover morgenen.
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Hent hele historikken på nytt (fra 1957, tar et par timer)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oppdater-hydrologi
+  cancel-in-progress: false
+
+jobs:
+  update-hydrology:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Sjekk ut repo
+        uses: actions/checkout@v4
+
+      - name: Hent hydrologi fra NVE (seNorge)
+        run: python3 scripts/hent_hydrologi.py ${{ inputs.full && '--full' || '' }}
+
+      - name: Commit og push hvis dataene er endret
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/hydrologi.json
+          if git diff --cached --quiet; then
+            echo "Ingen endringer i dataene."
+            exit 0
+          fi
+          git commit -m "Oppdater hydrologi $(date -u +%Y-%m-%d)"
+          # De andre workflowene kan ha pushet i mellomtiden
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push

@@ -239,3 +239,93 @@ function priceMapBy(rows, field) {
 function weekLabel(r) {
   return `Uke ${r.iso_uke}, ${r.iso_aar}`;
 }
+
+// ── Hydrologi (NVE seNorge, ukeverdier per strømområde) ───────
+const LOCAL_HYDRO = 'hydrologi.json';
+// Ukeverdier: nedbør, vanntilførsel og avrenning er summer (mm/uke), temperatur og
+// markvann er ukesnitt, snømengden er verdien siste dag i uka.
+const HYDRO_VARS = ['nedbor', 'temperatur', 'sno', 'vanntilforsel', 'avrenning', 'markvann'];
+const HYDRO_SUMS = new Set(['nedbor', 'vanntilforsel', 'avrenning']);
+const HYDRO_NORMAL = [1991, 2020];
+
+async function fetchHydro() {
+  try {
+    const res = await fetch(LOCAL_HYDRO);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && data.serier && Array.isArray(data.uker) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+// Søndagen i en ISO-uke som 'YYYY-MM-DD' (samme datokonvensjon som magasinstatistikken).
+function isoWeekSunday(year, week) {
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const monday1 = new Date(jan4);
+  monday1.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7));
+  const sunday = new Date(monday1);
+  sunday.setUTCDate(monday1.getUTCDate() + (week - 1) * 7 + 6);
+  return sunday.toISOString().slice(0, 10);
+}
+
+// Én rad per uke for et område. «LAND» er arealvektet snitt av NO1–NO5 og vises bare
+// for uker der alle områdene har verdi. Ufullstendige uker (dager < 7) er med, men
+// summene for dem er bare for dagene som er kommet.
+const hydroCache = new Map();
+function hydroRows(hydro, key) {
+  if (!hydro) return [];
+  const ck = `${hydro.oppdatert}|${key}`;
+  if (hydroCache.has(ck)) return hydroCache.get(ck);
+  const areas = key === 'LAND' ? PRICE_AREAS : [key];
+  const weights = areas.map(a => hydro.omrader?.[a]?.km2 ?? 1);
+  const rows = hydro.uker.map((uk, i) => {
+    const [y, w] = uk.split('-').map(Number);
+    const days = areas.map(a => hydro.dager?.[a]?.[i]).filter(d => d != null);
+    const row = { iso_aar: y, iso_uke: w, dato: isoWeekSunday(y, w), dager: days.length ? Math.min(...days) : null };
+    for (const v of HYDRO_VARS) {
+      let sum = 0, n = 0;
+      areas.forEach((a, j) => {
+        const x = hydro.serier[a]?.[v]?.[i];
+        if (x != null) { sum += x * weights[j]; n++; }
+      });
+      const wsum = weights.reduce((s, x) => s + x, 0);
+      row[v] = n === areas.length ? sum / wsum : null;
+    }
+    return row;
+  }).filter(r => HYDRO_VARS.some(v => r[v] != null));
+  hydroCache.set(ck, rows);
+  return rows;
+}
+
+// Normal: snitt for samme ISO-uke i 1991–2020 (bare hele uker).
+function hydroNormal(rows, v) {
+  const acc = {};
+  for (const r of rows) {
+    if (r.iso_aar < HYDRO_NORMAL[0] || r.iso_aar > HYDRO_NORMAL[1] || r[v] == null || r.dager < 7) continue;
+    const a = (acc[r.iso_uke] ??= [0, 0]);
+    a[0] += r[v];
+    a[1]++;
+  }
+  const out = {};
+  for (const w in acc) out[w] = acc[w][0] / acc[w][1];
+  return out;
+}
+
+// Map fra 'år-uke' til ukerad med hydrologi og avvik fra normalen for snø og avrenning.
+function hydroByWeek(hydro, key) {
+  const rows = hydroRows(hydro, key);
+  const nSno = hydroNormal(rows, 'sno');
+  const nAvr = hydroNormal(rows, 'avrenning');
+  const m = new Map();
+  for (const r of rows) {
+    const full = r.dager >= 7;
+    m.set(`${r.iso_aar}-${r.iso_uke}`, {
+      ...r,
+      snoNormal: nSno[r.iso_uke] ?? null,
+      snoAvvik: r.sno != null && nSno[r.iso_uke] != null ? r.sno - nSno[r.iso_uke] : null,
+      avrenningAvvik: full && r.avrenning != null && nAvr[r.iso_uke] != null ? r.avrenning - nAvr[r.iso_uke] : null,
+    });
+  }
+  return m;
+}
