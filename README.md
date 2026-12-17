@@ -29,7 +29,11 @@ områdegrensene endres. Celler langs kysten og nær riksgrensen er utelatt, ford
 for alle slike celler.
 
 Workflowen *Oppdater hydrologi* kjører daglig og henter de siste åtte ukene på nytt. Kjør den manuelt
-med «full» avkrysset for å hente hele historikken (rundt en time).
+med «full» avkrysset for å hente hele historikken (tar et par timer).
 
 Avrenning er det nærmeste målet på tilsig, men gjelder hele landarealet i området, ikke bare
 nedbørfeltene til kraftverkene. Seriene egner seg derfor best til å sammenligne år og uker med hverandre.
+Avrenningen kommer fra NVEs vannbalansemodell, som bruker korrigert nedbør. Den kan derfor bli større
+enn nedbørserien (`rr`), som undervurderer nedbøren i fjellet. Én dag mangler hos NVE for de fleste
+temaene (8. oktober 2026), og noen få døgn har ødelagte felt. Slike døgn hoppes over, og ukesummene
+skaleres opp til sju dager.

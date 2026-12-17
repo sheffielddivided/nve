@@ -349,7 +349,8 @@
     <div class="note"><strong>Hydrologi</strong> er arealsnitt over landarealet i hvert strømområde fra NVEs seNorge-modell
       (1 km-rutenett, her hver andre celle, fra 1957). Snømengde er vannekvivalent siste dag i uka. Avrenning, nedbør og
       regn og snøsmelting er summer per uke. Normal er snittet for samme uke i 1991–2020. «Norge» er arealvektet snitt av
-      NO1–NO5. Merk at hele arealet teller likt, også der det ikke er regulert vannkraft.</div>
+      NO1–NO5. Merk at hele arealet teller likt, også der det ikke er regulert vannkraft. Avrenningen kommer fra NVEs
+      vannbalansemodell, som bruker korrigert nedbør, og kan derfor bli større enn nedbørtallene, som undervurderer nedbøren i fjellet.</div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -829,8 +830,14 @@ function drawSeason() {
   const key = state.sm;
   const m = metrics()[key];
   const weeks = Array.from({ length: 52 }, (_, i) => i + 1);
+  // Hydrologi har egne uker tilbake til 1957; de andre størrelsene følger magasinstatistikken.
+  const source = HYDRO_KEYS.includes(key)
+    ? [...hydroByWeek(hydroData, activeKey).values()]
+        .filter(r => r.dager >= 7 || !HYDRO_SUMS.has(key))   // ufullstendig uke gir for lav sum
+        .map(r => ({ ...r, uke: r.iso_uke }))
+    : weekRows;
   const byYear = {};
-  for (const r of weekRows) {
+  for (const r of source) {
     if (r[key] == null || r.uke > 52) continue;
     (byYear[r.iso_aar] ??= {})[r.uke] = r[key];
   }

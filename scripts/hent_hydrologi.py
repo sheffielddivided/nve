@@ -42,7 +42,9 @@ OSLO = ZoneInfo('Europe/Oslo')
 AREAS = ['NO1', 'NO2', 'NO3', 'NO4', 'NO5']
 
 # Første hele ISO-uke med data (seriene starter 1. januar 1957, som er en tirsdag).
+# Snømodellen (swe, qtt) starter 1. september 1957; de seriene begynner uka etter.
 FIRST_DAY = date(1957, 1, 7)
+FIRST_DAY_SNOW = date(1957, 9, 2)
 NODATA = 65535
 
 # Hvor mye som hentes per kall. API-et avviser forespørsler over ca. 90 kB (ca. 11 000 celler).
@@ -58,6 +60,14 @@ VARIABLES = [
     ('avrenning',     'gwb_q',      'sum',  'Avrenning',                  'mm',  1),
     ('markvann',      'gwb_sssrel', 'mean', 'Vannmetning i jord',         '%',   1),
 ]
+THEME_START = {'swe': FIRST_DAY_SNOW, 'qtt': FIRST_DAY_SNOW}
+
+# Rimelige grenser for arealsnitt per døgn. NVE har enkelte døgn med ødelagte felt
+# (f.eks. vannmetning på over 20 000 % 4.–5. januar 2024); slike døgn regnes som manglende.
+VALID = {
+    'rr': (0, 300), 'tm': (-50, 40), 'swe': (0, 5000), 'qtt': (0, 300),
+    'gwb_q': (0, 300), 'gwb_sssrel': (0, 100),
+}
 
 UKEVERDI = {
     'sum':  'sum av døgnverdiene i uka',
@@ -130,12 +140,14 @@ def area_daily(theme, cells, start, end):
             values = values[0]
         if len(values) != days:
             raise RuntimeError(f'{theme} {start}–{end}: fikk {len(values)} verdier, ventet {days}')
+        lo, hi = VALID.get(theme, (-NODATA, NODATA))
         for d, v in enumerate(values):
-            if v is None or v >= NODATA or v != v:
+            if v is None or v != v or not lo <= v <= hi:
                 continue
             total[d] += v * len(batch)
             weight[d] += len(batch)
-    return [t / w if w else None for t, w in zip(total, weight)]
+    # Et døgn regnes bare med hvis alle bolkene hadde gyldig verdi.
+    return [t / w if w == len(cells) else None for t, w in zip(total, weight)]
 
 
 def fetch_daily(theme, cells, start, end):
@@ -150,22 +162,28 @@ def fetch_daily(theme, cells, start, end):
 
 # ── Ukeverdier ──────────────────────────────────────────────────────────
 def weekly(daily, start, how, digits):
-    """Gjør døgnverdier fra mandag `start` om til {(iso_aar, iso_uke): (verdi, dager)}."""
+    """Gjør døgnverdier fra mandag `start` om til {(iso_aar, iso_uke): (verdi, dager)}.
+
+    `dager` er antall dager i uka som er hentet (under 7 bare for inneværende uke).
+    Enkeltdager NVE mangler hoppes over i verdien; uker uten noen gyldig dag får None.
+    """
     weeks = {}
     for i, v in enumerate(daily):
-        if v is None:
-            continue
         y, w, _ = (start + timedelta(days=i)).isocalendar()
         weeks.setdefault((y, w), []).append(v)
     out = {}
     for k, vals in weeks.items():
-        if how == 'sum':
-            v = sum(vals)
+        ok = [v for v in vals if v is not None]
+        if not ok:
+            v = None
+        elif how == 'sum':
+            # Skaler opp hvis enkeltdager mangler, så ukesummen blir sammenlignbar.
+            v = round(sum(ok) * len(vals) / len(ok), digits)
         elif how == 'mean':
-            v = sum(vals) / len(vals)
+            v = round(sum(ok) / len(ok), digits)
         else:
-            v = vals[-1]
-        out[k] = (round(v, digits), len(vals))
+            v = round(ok[-1], digits)
+        out[k] = (v, len(vals))
     return out
 
 
@@ -190,6 +208,8 @@ def main():
     ap.add_argument('--full', action='store_true', help=f'hent alt fra {FIRST_DAY.year}')
     ap.add_argument('--uker', type=int, default=8, help='antall uker som hentes på nytt (standard 8)')
     ap.add_argument('--omrader', default=','.join(AREAS), help='kommaseparert liste, f.eks. NO1,NO5')
+    ap.add_argument('--variabler', default=','.join(v[0] for v in VARIABLES),
+                    help='kommaseparert liste, f.eks. sno,avrenning')
     args = ap.parse_args()
 
     cells, cell_meta = load_cells()
@@ -213,11 +233,15 @@ def main():
     first_new = start.isocalendar()
     first_new = (first_new[0], first_new[1])
 
+    wanted = set(args.variabler.split(','))
     for a in areas:
         for key, theme, how, _name, _unit, digits in VARIABLES:
+            if key not in wanted:
+                continue
             t0 = time.time()
-            daily = fetch_daily(theme, cells[a], start, end)
-            weeks = weekly(daily, start, how, digits)
+            first = max(start, THEME_START.get(theme, FIRST_DAY))
+            daily = fetch_daily(theme, cells[a], first, end)
+            weeks = weekly(daily, first, how, digits)
             for (y, w), (v, n) in weeks.items():
                 row = series[a].setdefault(week_key(y, w), {})
                 row[key] = v

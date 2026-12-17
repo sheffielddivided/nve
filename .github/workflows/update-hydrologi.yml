@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: 'Hent hele historikken på nytt (fra 1957, tar rundt en time)'
+        description: 'Hent hele historikken på nytt (fra 1957, tar et par timer)'
         type: boolean
         default: false
 
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   update-hydrology:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - name: Sjekk ut repo
         uses: actions/checkout@v4
